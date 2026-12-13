@@ -53,13 +53,20 @@ export function markExported() {
   notify();
 }
 
+/**
+ * needsExport: something changed since the last backup file was made.
+ * overdue: the configured reminder interval has passed since the last backup
+ * (or no backup was ever made) while there are unsaved changes. The home
+ * banner uses `overdue` so it nags on a schedule rather than after every edit.
+ */
 export function getBackupStatus() {
-  const { lastDataChangeAt, lastExportAt } = store.settings;
-  if (!lastDataChangeAt) return { needsExport: false };
-  if (!lastExportAt || lastExportAt < lastDataChangeAt) {
-    return { needsExport: true, sinceDate: lastDataChangeAt };
-  }
-  return { needsExport: false };
+  const { lastDataChangeAt, lastExportAt, backupIntervalDays } = store.settings;
+  if (!lastDataChangeAt) return { needsExport: false, overdue: false, lastExportAt };
+  const needsExport = !lastExportAt || lastExportAt < lastDataChangeAt;
+  // 0 means "remind as soon as anything changes".
+  const intervalMs = Number(backupIntervalDays ?? 7) * 86400000;
+  const overdue = needsExport && (!lastExportAt || Date.now() - lastExportAt >= intervalMs);
+  return { needsExport, overdue, sinceDate: lastExportAt || lastDataChangeAt, lastExportAt };
 }
 
 export function addRound(data) {

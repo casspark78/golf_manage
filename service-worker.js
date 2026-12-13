@@ -1,4 +1,4 @@
-const CACHE_NAME = 'haksu-golf-v39';
+const CACHE_NAME = 'haksu-golf-v40';
 const APP_SHELL = [
   './',
   './index.html',

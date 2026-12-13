@@ -1,4 +1,4 @@
-import { subscribe, getState, updateSettings, getRoundsList, importRounds, markExported, getPracticesList, importPractices, migrateLegacyPhotos } from './state.js';
+import { subscribe, getState, updateSettings, getRoundsList, importRounds, markExported, getPracticesList, importPractices, migrateLegacyPhotos, getBackupStatus } from './state.js';
 import { renderHome } from './view-home.js';
 import { renderSchedule, bindScheduleModalChrome } from './view-schedule.js';
 import { renderScore } from './view-score.js';
@@ -6,7 +6,7 @@ import { renderStats } from './view-stats.js';
 import { renderPractice } from './view-practice.js';
 import { openModal, closeModal, toast, confirmAction } from './components.js';
 import { geocodeLocation } from './weather.js';
-import { escapeHtml, getLocalStorageUsageBytes, blobToDataUrl, dataUrlToBlob, uid } from './utils.js';
+import { escapeHtml, getLocalStorageUsageBytes, blobToDataUrl, dataUrlToBlob, uid, formatDateKr, dateToStr } from './utils.js';
 import { getPhoto, putPhoto, getAllPhotoIds, estimateStorage } from './photo-store.js';
 
 const SUN_PATH = `<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>`;
@@ -133,6 +133,94 @@ async function fillStorageUsage(container) {
   el.innerHTML = gauge + await renderStorageBreakdown();
 }
 
+/* ---------- Backup files ---------- */
+
+const BACKUP_INTERVAL_OPTIONS = [
+  [0, '기록이 바뀔 때마다'],
+  [1, '매일'],
+  [3, '3일마다'],
+  [7, '매주 (권장)'],
+  [14, '2주마다'],
+  [30, '매월'],
+];
+
+/** Collects everything worth keeping, with photos pulled back out of
+ *  IndexedDB as base64 so the file stands on its own. */
+async function buildBackupBlob() {
+  const rounds = await Promise.all(getRoundsList().map(async (round) => {
+    if (round.photo || !round.hasPhoto) return round;
+    try {
+      const photoBlob = await getPhoto(round.id);
+      if (!photoBlob) return round;
+      return { ...round, photo: await blobToDataUrl(photoBlob) };
+    } catch (e) {
+      console.error('photo export failed', round.id, e);
+      return round;
+    }
+  }));
+  const backup = { rounds, practices: getPracticesList() };
+  return new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+}
+
+function backupFileName() {
+  return `haksu-golf-backup-${dateToStr(new Date())}.json`;
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** iOS can hand a file straight to the share sheet, which is the only way to
+ *  drop it into 파일 앱 / iCloud Drive from a standalone PWA. */
+function canShareFiles() {
+  try {
+    const probe = new File(['{}'], 'probe.json', { type: 'application/json' });
+    return !!navigator.canShare && navigator.canShare({ files: [probe] });
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Returns false when the user dismissed the share sheet, so the caller can
+ *  stay quiet instead of claiming a backup that never happened. */
+async function exportBackup(viaShare) {
+  const blob = await buildBackupBlob();
+  const filename = backupFileName();
+  if (viaShare) {
+    const file = new File([blob], filename, { type: 'application/json' });
+    try {
+      await navigator.share({ files: [file], title: '학수의 Golf 백업' });
+    } catch (e) {
+      if (e.name === 'AbortError') return false;
+      throw e;
+    }
+  } else {
+    downloadBlob(blob, filename);
+  }
+  markExported();
+  return true;
+}
+
+function backupStatusHtml() {
+  const s = getBackupStatus();
+  const last = s.lastExportAt
+    ? formatDateKr(dateToStr(new Date(s.lastExportAt)))
+    : '없음';
+  const state = !s.lastExportAt
+    ? '<span class="warn">아직 백업한 적이 없어요</span>'
+    : s.needsExport
+      ? '<span class="warn">백업 이후 변경된 기록이 있어요</span>'
+      : '<span class="good">최신 상태로 백업되어 있어요</span>';
+  return `<div class="backup-status"><div>마지막 백업: <b>${last}</b></div><div>${state}</div></div>`;
+}
+
 function setupSettingsModal() {
   const overlay = document.getElementById('settings-modal-overlay');
   const body = document.getElementById('settings-modal-body');
@@ -175,13 +263,24 @@ function setupSettingsModal() {
 
       <div class="settings-row" style="margin-top:4px; border-bottom:none; padding-bottom:0;">
         <div>
-          <div class="label">데이터 가져오기 / 내보내기</div>
-          <div class="desc">JSON 파일로 기록을 백업하거나 불러올 수 있습니다</div>
+          <div class="label">백업</div>
+          <div class="desc">기록을 JSON 파일로 저장해두면 기기를 바꾸거나 데이터가 지워져도 복구할 수 있습니다</div>
         </div>
       </div>
-      <div class="btn-row" style="margin-top:10px;">
-        <button class="btn btn-secondary" id="export-data-btn">내보내기</button>
-        <button class="btn btn-secondary" id="import-data-btn">가져오기</button>
+      ${backupStatusHtml()}
+      <div class="field" style="margin-top:12px;">
+        <label>백업 알림 주기</label>
+        <select id="set-backup-interval">
+          ${BACKUP_INTERVAL_OPTIONS.map(([v, l]) => `<option value="${v}"${Number(settings.backupIntervalDays ?? 7) === v ? ' selected' : ''}>${l}</option>`).join('')}
+        </select>
+      </div>
+      <div class="desc" style="margin-top:6px;">주기가 지나도록 백업하지 않으면 홈 화면에 "백업이 필요해요" 알림이 표시됩니다. 저장한 파일은 iCloud 드라이브 등에 보관하세요.</div>
+      <div class="btn-row" style="margin-top:12px;">
+        <button class="btn btn-primary" id="export-data-btn">백업 파일 저장</button>
+        ${canShareFiles() ? '<button class="btn btn-secondary" id="share-data-btn">공유로 보내기</button>' : ''}
+      </div>
+      <div class="btn-row" style="margin-top:8px;">
+        <button class="btn btn-secondary" id="import-data-btn">백업 불러오기</button>
       </div>
       <input type="file" accept="application/json" id="import-file-input" class="hidden">
     `;
@@ -209,41 +308,28 @@ function setupSettingsModal() {
       }
     });
 
-    const exportBtn = body.querySelector('#export-data-btn');
-    exportBtn.addEventListener('click', async () => {
-      exportBtn.disabled = true;
+    body.querySelector('#set-backup-interval').addEventListener('change', (e) => {
+      updateSettings({ backupIntervalDays: Number(e.target.value) });
+      toast('백업 알림 주기가 변경되었습니다.');
+    });
+
+    const runExport = async (btn, viaShare) => {
+      btn.disabled = true;
       try {
-        // Photos live in IndexedDB now, so pull them back in as base64 to
-        // keep the backup file self-contained and readable by older versions.
-        const rounds = await Promise.all(getRoundsList().map(async (round) => {
-          if (round.photo || !round.hasPhoto) return round;
-          try {
-            const photoBlob = await getPhoto(round.id);
-            if (!photoBlob) return round;
-            return { ...round, photo: await blobToDataUrl(photoBlob) };
-          } catch (e) {
-            console.error('photo export failed', round.id, e);
-            return round;
-          }
-        }));
-        const backup = { rounds, practices: getPracticesList() };
-        const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        const today = new Date().toISOString().slice(0, 10);
-        a.href = url;
-        a.download = `haksu-golf-backup-${today}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
-        markExported();
-        toast('데이터를 내보냈습니다.');
+        if (await exportBackup(viaShare)) {
+          toast('백업 파일을 저장했습니다.');
+          render(); // refresh the "마지막 백업" line
+          fillStorageUsage(body);
+        }
       } catch (e) {
         console.error(e);
-        toast('내보내기에 실패했습니다.', 3200);
+        toast('백업에 실패했습니다.', 3200);
       } finally {
-        exportBtn.disabled = false;
+        btn.disabled = false;
       }
-    });
+    };
+    body.querySelector('#export-data-btn').addEventListener('click', (e) => runExport(e.currentTarget, false));
+    body.querySelector('#share-data-btn')?.addEventListener('click', (e) => runExport(e.currentTarget, true));
 
     const importInput = body.querySelector('#import-file-input');
     body.querySelector('#import-data-btn').addEventListener('click', () => importInput.click());

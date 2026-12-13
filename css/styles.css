@@ -284,6 +284,23 @@ button, input, select, textarea {
 }
 .backup-banner .chevron { font-size: 20px; color: var(--cancel); flex-shrink: 0; }
 
+.backup-status {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.backup-status b { color: var(--text-primary); }
+.backup-status .warn { color: var(--cancel); font-weight: 700; }
+.backup-status .good { color: var(--primary); font-weight: 700; }
+
 .result-row {
   display: flex;
   align-items: center;
@@ -1209,6 +1226,8 @@ button, input, select, textarea {
 .settings-row:last-child { border-bottom: none; }
 .settings-row .label { font-size: 14px; font-weight: 700; }
 .settings-row .desc { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+/* Same look for a .desc used on its own, outside a .settings-row. */
+#settings-modal-body .desc { font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
 
 .switch {
   width: 46px;

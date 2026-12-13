@@ -95,14 +95,16 @@ export function renderHome(container, { goToTab }) {
 
 function backupBannerHtml() {
   const status = getBackupStatus();
-  if (!status.needsExport) return '';
-  const sinceDateStr = dateToStr(new Date(status.sinceDate));
+  if (!status.overdue) return '';
+  const desc = status.lastExportAt
+    ? `마지막 백업: ${formatDateKr(dateToStr(new Date(status.lastExportAt)))} · 이후 변경된 기록이 있어요`
+    : '아직 한 번도 백업하지 않았어요. 기록은 이 기기에만 저장됩니다';
   return `
     <div class="backup-banner" id="backup-banner">
       <span class="icon">⚠️</span>
       <div class="text">
         <div class="title">백업이 필요해요</div>
-        <div class="desc">${formatDateKr(sinceDateStr)} 이후 변경된 데이터가 아직 내보내기 되지 않았어요</div>
+        <div class="desc">${desc}</div>
       </div>
       <span class="chevron">›</span>
     </div>`;
